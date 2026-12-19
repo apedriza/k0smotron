@@ -23,6 +23,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/testr"
 	bootstrapv1 "github.com/k0sproject/k0smotron/v2/api/bootstrap/v1beta1"
 	bootstrapv2 "github.com/k0sproject/k0smotron/v2/api/bootstrap/v1beta2"
 	cpv1beta2 "github.com/k0sproject/k0smotron/v2/api/controlplane/v1beta2"
@@ -37,6 +39,7 @@ import (
 )
 
 func TestHasControllerConfigChanged(t *testing.T) {
+	logger := logr.Discard()
 	var testCases = []struct {
 		name                      string
 		machine                   *clusterv1.Machine
@@ -326,7 +329,7 @@ func TestHasControllerConfigChanged(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.isBootstrapConfigUpToDate, isBootstrapConfigUpToDate(tc.bootstrapConfig, tc.kcp, tc.machine))
+			require.Equal(t, tc.isBootstrapConfigUpToDate, isBootstrapConfigUpToDate(tc.bootstrapConfig, tc.kcp, tc.machine, logger))
 		})
 	}
 }
@@ -379,7 +382,26 @@ func TestHasControllerConfigChanged_LegacyAnnotationNoRollout(t *testing.T) {
 	legacyConfig := bootstrapv1.K0sControllerConfig{
 		Name: "test",
 		Spec: bootstrapv1.K0sControllerConfigSpec{
-			K0sConfigSpec: &bootstrapv1.K0sConfigSpec{},
+			K0sConfigSpec: &bootstrapv1.K0sConfigSpec{
+				K0s: &unstructured.Unstructured{
+					Object: map[string]any{
+						"apiVersion": "k0s.k0sproject.io/v1beta1",
+						"kind":       "ClusterConfig",
+						"metadata": map[string]any{
+							"name": "k0s",
+						},
+						"spec": map[string]any{
+							"storage": map[string]any{
+								"etcd": map[string]any{
+									"extraArgs": map[string]any{
+										"name": "test",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
 		},
 	}
 	legacyJSON, err := json.Marshal(legacyConfig.Spec)
@@ -398,6 +420,7 @@ func TestHasControllerConfigChanged_LegacyAnnotationNoRollout(t *testing.T) {
 	// K0sControlPlane spec as the API server serves it: provisioner + scalar defaults applied.
 	kcp := &cpv1beta2.K0sControlPlane{
 		Spec: cpv1beta2.K0sControlPlaneSpec{
+			Version: "v1.33.0+k0s.0",
 			K0sConfigSpec: bootstrapv2.K0sConfigSpec{
 				K0sInstallDir: "/usr/local/bin",
 				DownloadURL:   "https://get.k0s.sh",
@@ -424,7 +447,7 @@ func TestHasControllerConfigChanged_LegacyAnnotationNoRollout(t *testing.T) {
 	}
 	require.NoError(t, legacyConfig.ConvertTo(convertedLegacyConfig))
 	// bootstrapConfigs is only used by the deprecated fallback path; the annotation path is taken here.
-	require.True(t, isBootstrapConfigUpToDate(convertedLegacyConfig, kcp, machine))
+	require.True(t, isBootstrapConfigUpToDate(convertedLegacyConfig, kcp, machine, testr.New(t)))
 }
 
 func TestDeprecatedIsK0sConfigChangedWithNoK0sConfig(t *testing.T) {
